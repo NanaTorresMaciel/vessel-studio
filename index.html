@@ -638,7 +638,7 @@
     var data = ctx.getImageData(0,0,gw,gh).data;
     var mask = new Uint8Array(gw*gh);
     for(var i=0;i<gw*gh;i++){ mask[i] = data[i*4+3] > 128 ? 1 : 0; }
-    return dilateMask(mask, gw, gh, 3);
+    return dilateMask(mask, gw, gh, 4);
   }
 
   /* Bridges small gaps between near-but-not-quite-touching shapes so the
@@ -716,6 +716,42 @@
     return points;
   }
 
+  /* Douglas-Peucker simplification: strips pixel-level trace noise (the
+     source of the rippled/wavy edges) while keeping true corners, instead
+     of just blurring the whole contour with a moving average. */
+  function perpDist(p, a, b){
+    var dx = b[0]-a[0], dy = b[1]-a[1];
+    var len2 = dx*dx + dy*dy;
+    if(len2 === 0) return Math.hypot(p[0]-a[0], p[1]-a[1]);
+    var t = ((p[0]-a[0])*dx + (p[1]-a[1])*dy) / len2;
+    var projx = a[0] + t*dx, projy = a[1] + t*dy;
+    return Math.hypot(p[0]-projx, p[1]-projy);
+  }
+
+  function douglasPeucker(pts, epsilon){
+    if(pts.length < 3) return pts.slice();
+    var dmax = 0, index = 0;
+    var start = pts[0], end = pts[pts.length-1];
+    for(var i=1;i<pts.length-1;i++){
+      var d = perpDist(pts[i], start, end);
+      if(d > dmax){ dmax = d; index = i; }
+    }
+    if(dmax > epsilon){
+      var left = douglasPeucker(pts.slice(0, index+1), epsilon);
+      var right = douglasPeucker(pts.slice(index), epsilon);
+      return left.slice(0, -1).concat(right);
+    }
+    return [start, end];
+  }
+
+  function simplifyClosed(points, epsilon){
+    if(points.length < 6) return points;
+    var closed = points.concat([points[0]]);
+    var simplified = douglasPeucker(closed, epsilon);
+    simplified.pop();
+    return simplified.length >= 3 ? simplified : points;
+  }
+
   function resampleClosed(points, n){
     var m = points.length;
     if(m<3) return points;
@@ -740,12 +776,13 @@
 
   function computeVectorFromShapes(shapes){
     if(!shapes || !shapes.length) return null;
-    var GW = 160, GH = 200;
+    var GW = 240, GH = 300;
     var mask = rasterizeShapesMask(shapes, GW, GH);
     var boundary = traceBoundary(mask, GW, GH);
     if(boundary.length < 12) return null;
-    var smoothed = smoothClosed(boundary, 4);
-    var resampled = resampleClosed(smoothed, 26);
+    var simplified = simplifyClosed(boundary, 2.5);
+    var smoothed = smoothClosed(simplified, 1);
+    var resampled = resampleClosed(smoothed, 28);
     return resampled.map(function(p){ return [ p[0]/GW*100, p[1]/GH*100 ]; });
   }
 
@@ -849,19 +886,60 @@
     var path = document.createElementNS(svgNS, "path");
     path.setAttribute("d", pathD);
 
+    var defs = document.createElementNS(svgNS, "defs");
+    var defsMarkup = '<radialGradient id="vpSheen" cx="34%" cy="26%" r="80%">' +
+      '<stop offset="0%" stop-color="#fff" stop-opacity="0.4"/>' +
+      '<stop offset="45%" stop-color="#fff" stop-opacity="0.06"/>' +
+      '<stop offset="100%" stop-color="#000" stop-opacity="0.32"/>' +
+      '</radialGradient>' +
+      '<clipPath id="vpClip"><path d="'+pathD+'"/></clipPath>' +
+      '<filter id="vpEdgeBlur" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="1.3"/></filter>';
     if(textured){
-      var defs = document.createElementNS(svgNS, "defs");
-      defs.innerHTML = marbleDefs(Object.assign({unit:100}, currentMarbleOpts()), "vp");
-      svg.appendChild(defs);
+      defsMarkup += marbleDefs(Object.assign({unit:100}, currentMarbleOpts()), "vp");
       path.setAttribute("fill", "url(#vppattern)");
     } else {
       path.setAttribute("fill", "#f4efe3");
     }
+    defs.innerHTML = defsMarkup;
+    svg.appendChild(defs);
     var showAnchors = state.editMode && state.tab === "create";
-    path.setAttribute("stroke", showAnchors ? "rgba(244,239,227,0.55)" : "none");
-    path.setAttribute("stroke-width", "0.4");
-    path.setAttribute("stroke-dasharray", "1.2 1");
+    if(showAnchors){
+      path.setAttribute("stroke", "rgba(244,239,227,0.55)");
+      path.setAttribute("stroke-dasharray", "1.2 1");
+      path.setAttribute("stroke-width", "0.4");
+    } else {
+      /* A crisp, always-on rim keeps the true silhouette anchored for the
+         eye — without it, diagonal marble veins meeting the boundary at an
+         angle create an illusion of a wavy/notched edge even though the
+         underlying path is perfectly smooth. */
+      path.setAttribute("stroke", "rgba(20,18,12,0.30)");
+      path.setAttribute("stroke-dasharray", "none");
+      path.setAttribute("stroke-width", "0.55");
+    }
     svg.appendChild(path);
+
+    if(textured){
+      /* Soft, blurred base-colored inset ring: fades the marble pattern out
+         right at the boundary so veins never crash straight into a hard
+         edge — the actual mechanism behind the "wavy edge" illusion. */
+      var edgeFade = document.createElementNS(svgNS, "path");
+      edgeFade.setAttribute("d", pathD);
+      edgeFade.setAttribute("fill", "none");
+      edgeFade.setAttribute("stroke", state.baseColor);
+      edgeFade.setAttribute("stroke-width", "4.5");
+      edgeFade.setAttribute("clip-path", "url(#vpClip)");
+      edgeFade.setAttribute("filter", "url(#vpEdgeBlur)");
+      edgeFade.style.pointerEvents = "none";
+      svg.appendChild(edgeFade);
+    }
+
+    var sheen = document.createElementNS(svgNS, "path");
+    sheen.setAttribute("d", pathD);
+    sheen.setAttribute("fill", "url(#vpSheen)");
+    sheen.style.mixBlendMode = "soft-light";
+    sheen.style.pointerEvents = "none";
+    svg.appendChild(sheen);
+
     shapeLayer.appendChild(svg);
 
     if(showAnchors){
@@ -1214,6 +1292,17 @@
       ctx.fillStyle = sheen;
       ctx.fillRect(0,0,W,H);
 
+      ctx.restore();
+
+      /* Same rim-stroke rationale as the live SVG preview: anchors the eye
+         to the true silhouette so the marble veins meeting the boundary at
+         an angle don't read as a wavy/notched edge. */
+      ctx.save();
+      ctx.beginPath();
+      drawCatmullRomOnCanvas(ctx, vectorPoints, W/100, H/100, 0, 0);
+      ctx.strokeStyle = "rgba(20,18,12,0.30)";
+      ctx.lineWidth = Math.max(1, W * 0.0055);
+      ctx.stroke();
       ctx.restore();
     });
   }
