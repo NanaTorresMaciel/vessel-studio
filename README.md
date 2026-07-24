@@ -5,6 +5,11 @@ from primitive shapes, texture it with a live procedural marble filter (pure
 SVG `feTurbulence`, no images), and "compile" a render you can download as a
 PNG.
 
+The workshop and hero backdrops are the real photography from the source
+Figma file (extracted via the Figma API, optimized, and inlined as base64),
+not a CSS approximation — so the tool visually matches the design it was
+built from.
+
 Everything runs client-side in a single self-contained `index.html` — no
 build step, no dependencies, no external requests.
 
