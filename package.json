@@ -1,0 +1,10 @@
+{
+  "name": "vessel-studio",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Interactive marble-vase design tool mockup with an optional AI photoreal render step.",
+  "dependencies": {
+    "openai": "^6.49.0"
+  }
+}
