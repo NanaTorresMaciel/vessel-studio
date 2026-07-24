@@ -36,10 +36,16 @@ Then visit `http://localhost:8080`.
 ## What's interactive
 
 - **create** — add circle/square/triangle shapes, drag to move, drag the
-  handles to resize, delete with the × on a selected shape.
+  handles to resize, delete with the × on a selected shape. The pencil tool
+  (or the Ready button) merges the composed shapes into one traced silhouette
+  — a real boundary trace + smoothing pass, not a visual overlay — which you
+  can then reshape freeform by dragging its anchor points.
 - **decor** — Base/Vein color pickers and Scale/Line Amount sliders drive a
-  live-updating marble texture.
-- **Compile 3D Render** — rasterizes the current shape + texture to canvas
-  with a lighting pass, then lets you download the result as a PNG.
+  live-updating marble texture: straight color bands warped by turbulence
+  displacement, the same technique real marble-shader work uses, tuned
+  against real marbled-clay reference photos.
+- **Compile 3D Render** — rasterizes the current vector + texture to canvas
+  at 960×1410 with a lighting pass, then lets you download the result as a
+  PNG.
 - **gallery** — a few preset pieces; clicking one loads it back into the
   editor.

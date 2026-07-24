@@ -70,10 +70,25 @@
       repeating-linear-gradient(90deg, #333c24 0 26px, #2b331e 26px 52px),
       linear-gradient(200deg, #3a4227 0%, #1e2216 100%);
   }
+  .backdrop--hero::before{
+    content:"";
+    position:absolute; inset:-10%;
+    background:repeating-linear-gradient(112deg, rgba(15,14,8,0.32) 0 30px, transparent 30px 150px);
+    mix-blend-mode:multiply;
+    animation:driftShadow 24s ease-in-out infinite alternate;
+  }
   .backdrop--hero::after{
     content:"";
     position:absolute; left:0; right:0; bottom:0; height:18%;
     background:linear-gradient(180deg, var(--wood) 0%, var(--wood-deep) 100%);
+  }
+  @keyframes driftShadow{
+    0%{ transform:translate(-3%,-2%) rotate(0deg); opacity:0.75; }
+    50%{ transform:translate(1%,1%) rotate(0.8deg); opacity:1; }
+    100%{ transform:translate(3%,2%) rotate(1.6deg); opacity:0.8; }
+  }
+  @media (prefers-reduced-motion:reduce){
+    .backdrop--hero::before{ animation:none; }
   }
   .backdrop--result{
     background:
@@ -312,6 +327,21 @@
   }
   .shape.selected .shape-delete{ display:block; }
 
+  .anchor-handle{
+    position:absolute;
+    width:9px; height:9px;
+    transform:translate(-50%,-50%);
+    background:var(--cream);
+    border:1.5px solid var(--accent-deep);
+    border-radius:50%;
+    cursor:grab;
+    box-shadow:0 0 0 3px rgba(0,0,0,0.22);
+    z-index:3;
+    touch-action:none;
+  }
+  .anchor-handle:hover{ background:var(--accent-bright); }
+  .anchor-handle:active{ cursor:grabbing; }
+
   .empty-hint{
     position:absolute; inset:0;
     display:flex; align-items:center; justify-content:center;
@@ -504,7 +534,7 @@
 
   <section class="scene scene--result">
     <button class="btn btn--glass back-btn" data-goto="decor">← Back to Editor</button>
-    <div class="result-vase"><canvas id="resultCanvas" width="640" height="940"></canvas></div>
+    <div class="result-vase"><canvas id="resultCanvas" width="960" height="1410"></canvas></div>
     <div class="result-card glass-panel">
       <h2>Neural Compilation Complete</h2>
       <p id="resultCaption">Vase successfully modeled at 4K resolution.</p>
@@ -537,7 +567,8 @@
       { id:2, type:"circle",  x:50, y:64, w:190, h:190, z:2 }
     ],
     selectedId:null,
-    nextId:3
+    nextId:3,
+    vectorPoints:null
   };
 
   var stage = document.getElementById("stage");
@@ -557,29 +588,45 @@
     return { r:(n>>16)&255, g:(n>>8)&255, b:n&255 };
   }
 
-  function buildMarbleSVG(opts){
+  /* Real marble/agate technique: straight diagonal color bands, warped into
+     flowing veins by turbulence displacement — not a threshold noise mask. */
+  function marbleDefs(opts, idPrefix){
     var base = hexToRgb(opts.base);
     var vein = hexToRgb(opts.vein);
-    var freq = (0.011 / opts.scale).toFixed(4);
-    var slope = 16;
-    var threshold = 0.7 - (opts.lineAmount/100) * 0.24;
-    var intercept = (-slope * threshold).toFixed(3);
+    var unit = opts.unit || 512;
+    var period = (unit / 22) * opts.scale;
+    var half = (6 + (opts.lineAmount/100) * 15).toFixed(2);
+    var freq = (3.2 / unit / Math.sqrt(opts.scale)).toFixed(5);
+    var freq2 = (freq * 2.3).toFixed(5);
+    var disp = (unit * 0.08 + opts.scale * unit * 0.02).toFixed(1);
+    var p = idPrefix;
+    return (
+      '<linearGradient id="'+p+'stripes" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="'+period.toFixed(1)+'" y2="'+(period*0.42).toFixed(1)+'" spreadMethod="repeat">' +
+        '<stop offset="0%" stop-color="rgb('+base.r+','+base.g+','+base.b+')"/>' +
+        '<stop offset="'+(50-half)+'%" stop-color="rgb('+base.r+','+base.g+','+base.b+')"/>' +
+        '<stop offset="'+(50-half*0.4).toFixed(2)+'%" stop-color="rgb('+vein.r+','+vein.g+','+vein.b+')"/>' +
+        '<stop offset="'+(50+half*0.4).toFixed(2)+'%" stop-color="rgb('+vein.r+','+vein.g+','+vein.b+')"/>' +
+        '<stop offset="'+(50+half)+'%" stop-color="rgb('+base.r+','+base.g+','+base.b+')"/>' +
+        '<stop offset="100%" stop-color="rgb('+base.r+','+base.g+','+base.b+')"/>' +
+      '</linearGradient>' +
+      '<filter id="'+p+'filter" x="-40%" y="-40%" width="180%" height="180%">' +
+        '<feTurbulence type="turbulence" baseFrequency="'+freq+' '+freq2+'" numOctaves="4" seed="'+opts.seed+'" stitchTiles="stitch" result="turb"/>' +
+        '<feDisplacementMap in="SourceGraphic" in2="turb" scale="'+disp+'" xChannelSelector="R" yChannelSelector="G" result="warped"/>' +
+        '<feGaussianBlur in="warped" stdDeviation="'+(unit*0.0015).toFixed(2)+'"/>' +
+      '</filter>' +
+      '<pattern id="'+p+'pattern" patternUnits="userSpaceOnUse" x="0" y="0" width="'+unit+'" height="'+unit+'">' +
+        '<rect width="'+unit+'" height="'+unit+'" fill="url(#'+p+'stripes)" filter="url(#'+p+'filter)"/>' +
+      '</pattern>'
+    );
+  }
+
+  function buildMarbleSVG(opts){
     var w = opts.w || 512, h = opts.h || 512;
+    var defs = marbleDefs(Object.assign({unit:Math.max(w,h)}, opts), "m");
     return (
       '<svg xmlns="http://www.w3.org/2000/svg" width="'+w+'" height="'+h+'">' +
-      '<filter id="marble" x="-20%" y="-20%" width="140%" height="140%">' +
-        '<feTurbulence type="fractalNoise" baseFrequency="'+freq+' '+(freq*2.2).toFixed(4)+'" numOctaves="5" seed="'+opts.seed+'" stitchTiles="stitch" result="noise"/>' +
-        '<feColorMatrix in="noise" type="matrix" values="1 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 0 1" result="grey"/>' +
-        '<feComponentTransfer in="grey" result="veins">' +
-          '<feFuncR type="linear" slope="'+slope+'" intercept="'+intercept+'"/>' +
-        '</feComponentTransfer>' +
-        '<feColorMatrix in="veins" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  1 0 0 0 0" result="veinAlpha"/>' +
-        '<feGaussianBlur in="veinAlpha" stdDeviation="0.5" result="veinSoft"/>' +
-        '<feFlood flood-color="rgb('+vein.r+','+vein.g+','+vein.b+')" result="veinColor"/>' +
-        '<feComposite in="veinColor" in2="veinSoft" operator="in"/>' +
-      '</filter>' +
-      '<rect width="100%" height="100%" fill="rgb('+base.r+','+base.g+','+base.b+')"/>' +
-      '<rect width="100%" height="100%" fill="transparent" filter="url(#marble)"/>' +
+      '<defs>'+defs+'</defs>' +
+      '<rect width="100%" height="100%" fill="url(#mpattern)"/>' +
       '</svg>'
     );
   }
@@ -601,9 +648,178 @@
     return o;
   }
 
+  /* ---------------- Vector engine ----------------
+     "Ready" and the pencil tool merge the composed primitive shapes into a
+     single traced silhouette: rasterize the union, trace its boundary,
+     smooth it, resample to evenly spaced anchors, then render/edit that one
+     vector path from then on (per the designer's annotation). */
+
+  function rasterizeShapesMask(shapes, gw, gh){
+    var canvas = document.createElement("canvas");
+    canvas.width = gw; canvas.height = gh;
+    var ctx = canvas.getContext("2d");
+    ctx.clearRect(0,0,gw,gh);
+    ctx.beginPath();
+    shapes.slice().sort(function(a,b){ return a.z-b.z; }).forEach(function(shape){
+      pathForShape(ctx, shape, gw, gh, 0, 0);
+    });
+    ctx.fillStyle = "#000";
+    ctx.fill("nonzero");
+    var data = ctx.getImageData(0,0,gw,gh).data;
+    var mask = new Uint8Array(gw*gh);
+    for(var i=0;i<gw*gh;i++){ mask[i] = data[i*4+3] > 128 ? 1 : 0; }
+    return dilateMask(mask, gw, gh, 3);
+  }
+
+  /* Bridges small gaps between near-but-not-quite-touching shapes so the
+     boundary trace always finds one connected silhouette, not a fragment. */
+  function dilateMask(mask, gw, gh, r){
+    var out = new Uint8Array(gw*gh);
+    for(var y=0;y<gh;y++){
+      for(var x=0;x<gw;x++){
+        if(mask[y*gw+x]){ out[y*gw+x]=1; continue; }
+        var on = false;
+        for(var dy=-r; dy<=r && !on; dy++){
+          var ny = y+dy;
+          if(ny<0||ny>=gh) continue;
+          for(var dx=-r; dx<=r; dx++){
+            var nx = x+dx;
+            if(nx<0||nx>=gw) continue;
+            if(mask[ny*gw+nx]){ on=true; break; }
+          }
+        }
+        out[y*gw+x] = on ? 1 : 0;
+      }
+    }
+    return out;
+  }
+
+  var MOORE_DIRS = [[1,0],[1,1],[0,1],[-1,1],[-1,0],[-1,-1],[0,-1],[1,-1]];
+
+  function traceBoundary(mask, gw, gh){
+    function get(x,y){ if(x<0||y<0||x>=gw||y>=gh) return 0; return mask[y*gw+x]; }
+    var start = null;
+    for(var y=0;y<gh && !start;y++){
+      for(var x=0;x<gw;x++){ if(get(x,y)){ start=[x,y]; break; } }
+    }
+    if(!start) return [];
+    var boundary = [];
+    var current = start;
+    var backtrack = [start[0]-1, start[1]];
+    var maxSteps = gw*gh*4;
+    var steps = 0;
+    while(steps++ < maxSteps){
+      boundary.push(current);
+      var bIdx = -1;
+      for(var d=0; d<8; d++){
+        if(backtrack[0]===current[0]+MOORE_DIRS[d][0] && backtrack[1]===current[1]+MOORE_DIRS[d][1]){ bIdx=d; break; }
+      }
+      if(bIdx===-1) bIdx = 6;
+      var found = false, nextPoint = null, nextBacktrack = null;
+      for(var k=1;k<=8;k++){
+        var di = (bIdx+k) % 8;
+        var nx = current[0]+MOORE_DIRS[di][0], ny = current[1]+MOORE_DIRS[di][1];
+        if(get(nx,ny)){
+          var pd = MOORE_DIRS[(di+7)%8];
+          nextBacktrack = [current[0]+pd[0], current[1]+pd[1]];
+          nextPoint = [nx,ny];
+          found = true;
+          break;
+        }
+      }
+      if(!found) break;
+      backtrack = nextBacktrack;
+      current = nextPoint;
+      if(current[0]===start[0] && current[1]===start[1] && boundary.length>4) break;
+    }
+    return boundary;
+  }
+
+  function smoothClosed(points, passes){
+    var m = points.length;
+    for(var p=0;p<passes;p++){
+      points = points.map(function(pt,i){
+        var prev = points[(i-1+m)%m], next = points[(i+1)%m];
+        return [ (prev[0]+pt[0]*2+next[0])/4, (prev[1]+pt[1]*2+next[1])/4 ];
+      });
+    }
+    return points;
+  }
+
+  function resampleClosed(points, n){
+    var m = points.length;
+    if(m<3) return points;
+    var lengths = [0];
+    for(var i=1;i<=m;i++){
+      var a = points[(i-1)%m], b = points[i%m];
+      lengths.push(lengths[i-1] + Math.hypot(b[0]-a[0], b[1]-a[1]));
+    }
+    var total = lengths[m];
+    var result = [];
+    for(var k=0;k<n;k++){
+      var target = total * k / n;
+      var idx = 1;
+      while(idx<m && lengths[idx] < target) idx++;
+      var segStart = lengths[idx-1], segEnd = lengths[idx];
+      var t = segEnd>segStart ? (target-segStart)/(segEnd-segStart) : 0;
+      var a = points[(idx-1)%m], b = points[idx%m];
+      result.push([ a[0]+(b[0]-a[0])*t, a[1]+(b[1]-a[1])*t ]);
+    }
+    return result;
+  }
+
+  function computeVectorFromShapes(shapes){
+    if(!shapes || !shapes.length) return null;
+    var GW = 160, GH = 200;
+    var mask = rasterizeShapesMask(shapes, GW, GH);
+    var boundary = traceBoundary(mask, GW, GH);
+    if(boundary.length < 12) return null;
+    var smoothed = smoothClosed(boundary, 4);
+    var resampled = resampleClosed(smoothed, 26);
+    return resampled.map(function(p){ return [ p[0]/GW*100, p[1]/GH*100 ]; });
+  }
+
+  function catmullRomPath(points, digits){
+    var m = points.length;
+    if(m<3) return "";
+    var d = "M " + points[0][0].toFixed(digits) + " " + points[0][1].toFixed(digits) + " ";
+    for(var i=0;i<m;i++){
+      var p0 = points[(i-1+m)%m], p1 = points[i], p2 = points[(i+1)%m], p3 = points[(i+2)%m];
+      var c1x = p1[0] + (p2[0]-p0[0])/6, c1y = p1[1] + (p2[1]-p0[1])/6;
+      var c2x = p2[0] - (p3[0]-p1[0])/6, c2y = p2[1] - (p3[1]-p1[1])/6;
+      d += "C " + c1x.toFixed(digits)+" "+c1y.toFixed(digits)+" "+c2x.toFixed(digits)+" "+c2y.toFixed(digits)+" "+p2[0].toFixed(digits)+" "+p2[1].toFixed(digits)+" ";
+    }
+    return d + "Z";
+  }
+
+  function drawCatmullRomOnCanvas(ctx, points, sx, sy, ox, oy){
+    var m = points.length;
+    if(m<3) return;
+    function map(p){ return [ ox + p[0]*sx, oy + p[1]*sy ]; }
+    var p0 = map(points[m-1]);
+    var start = map(points[0]);
+    ctx.moveTo(start[0], start[1]);
+    for(var i=0;i<m;i++){
+      var a = map(points[(i-1+m)%m]), b = map(points[i]), c = map(points[(i+1)%m]), e = map(points[(i+2)%m]);
+      var c1x = b[0] + (c[0]-a[0])/6, c1y = b[1] + (c[1]-a[1])/6;
+      var c2x = c[0] - (e[0]-b[0])/6, c2y = c[1] - (e[1]-b[1])/6;
+      ctx.bezierCurveTo(c1x,c1y,c2x,c2y,c[0],c[1]);
+    }
+    ctx.closePath();
+  }
+
+  function vectorize(){
+    if(state.vectorPoints || !state.shapes.length) return false;
+    var points = computeVectorFromShapes(state.shapes);
+    if(!points) return false;
+    state.vectorPoints = points;
+    return true;
+  }
+
   /* ---------------- Shape editing ---------------- */
 
   function renderShapes(){
+    if(state.vectorPoints){ renderVectorPath(); return; }
     shapeLayer.innerHTML = "";
     var sorted = state.shapes.slice().sort(function(a,b){ return a.z-b.z; });
     emptyHint.style.display = sorted.length ? "none" : "flex";
@@ -643,6 +859,53 @@
     });
   }
 
+  var svgNS = "http://www.w3.org/2000/svg";
+
+  function renderVectorPath(){
+    shapeLayer.innerHTML = "";
+    emptyHint.style.display = "none";
+    var textured = (state.tab === "decor");
+    var pathD = catmullRomPath(state.vectorPoints, 2);
+
+    var svg = document.createElementNS(svgNS, "svg");
+    svg.setAttribute("viewBox", "0 0 100 100");
+    svg.setAttribute("preserveAspectRatio", "none");
+    svg.style.position = "absolute";
+    svg.style.inset = "0";
+    svg.style.width = "100%";
+    svg.style.height = "100%";
+    svg.style.overflow = "visible";
+
+    var path = document.createElementNS(svgNS, "path");
+    path.setAttribute("d", pathD);
+
+    if(textured){
+      var defs = document.createElementNS(svgNS, "defs");
+      defs.innerHTML = marbleDefs(Object.assign({unit:100}, currentMarbleOpts()), "vp");
+      svg.appendChild(defs);
+      path.setAttribute("fill", "url(#vppattern)");
+    } else {
+      path.setAttribute("fill", "#f4efe3");
+    }
+    var showAnchors = state.editMode && state.tab === "create";
+    path.setAttribute("stroke", showAnchors ? "rgba(244,239,227,0.55)" : "none");
+    path.setAttribute("stroke-width", "0.4");
+    path.setAttribute("stroke-dasharray", "1.2 1");
+    svg.appendChild(path);
+    shapeLayer.appendChild(svg);
+
+    if(showAnchors){
+      state.vectorPoints.forEach(function(pt, i){
+        var handle = document.createElement("div");
+        handle.className = "anchor-handle";
+        handle.dataset.anchorIndex = i;
+        handle.style.left = pt[0] + "%";
+        handle.style.top = pt[1] + "%";
+        shapeLayer.appendChild(handle);
+      });
+    }
+  }
+
   function selectShape(id){
     state.selectedId = id;
     renderShapes();
@@ -654,6 +917,31 @@
   }
 
   shapeLayer.addEventListener("pointerdown", function(e){
+    var anchorEl = e.target.closest(".anchor-handle");
+    if(anchorEl){
+      if(!state.editMode || !state.vectorPoints) return;
+      var aIdx = Number(anchorEl.dataset.anchorIndex);
+      var aOrig = state.vectorPoints[aIdx].slice();
+      var aCard = canvasCard.getBoundingClientRect();
+      var aStartX = e.clientX, aStartY = e.clientY;
+      try{ anchorEl.setPointerCapture(e.pointerId); }catch(err){}
+      function onAnchorMove(ev){
+        var dx = ev.clientX - aStartX, dy = ev.clientY - aStartY;
+        state.vectorPoints[aIdx] = [
+          Math.min(99, Math.max(1, aOrig[0] + (dx/aCard.width)*100)),
+          Math.min(99, Math.max(1, aOrig[1] + (dy/aCard.height)*100))
+        ];
+        renderVectorPath();
+      }
+      function onAnchorUp(){
+        window.removeEventListener("pointermove", onAnchorMove);
+        window.removeEventListener("pointerup", onAnchorUp);
+      }
+      window.addEventListener("pointermove", onAnchorMove);
+      window.addEventListener("pointerup", onAnchorUp);
+      return;
+    }
+
     var shapeEl = e.target.closest(".shape");
     if(!shapeEl){ selectShape(null); return; }
     var id = Number(shapeEl.dataset.id);
@@ -712,6 +1000,7 @@
       x:50 + (Math.random()*16-8), y:50 + (Math.random()*10-5),
       w:d.w, h:d.h, z:state.shapes.length+1
     };
+    state.vectorPoints = null; /* un-merge: keep composing primitives */
     state.shapes.push(shape);
     state.selectedId = shape.id;
     renderShapes();
@@ -742,18 +1031,29 @@
     var pencil = document.createElement("button");
     pencil.className = "icon-btn"; pencil.type="button"; pencil.textContent = "✎";
     pencil.setAttribute("aria-pressed", state.editMode ? "true":"false");
-    pencil.title = "Toggle edit mode";
+    pencil.title = state.vectorPoints ? "Drag anchors to reshape the vector" : "Merge shapes into one editable vector";
     pencil.addEventListener("click", function(){
-      state.editMode = !state.editMode;
+      if(!state.shapes.length && !state.vectorPoints){ flashHint(true); return; }
+      if(!state.vectorPoints){
+        if(!vectorize()) return;
+        state.editMode = true;
+      } else {
+        state.editMode = !state.editMode;
+      }
       pencil.setAttribute("aria-pressed", state.editMode ? "true":"false");
-      if(!state.editMode){ state.selectedId=null; }
+      pencil.title = "Drag anchors to reshape the vector";
+      state.selectedId = null;
       renderShapes();
     });
     toolbar.appendChild(pencil);
 
     var ready = document.createElement("button");
     ready.className = "status-btn"; ready.type="button"; ready.textContent = "Ready";
-    ready.addEventListener("click", function(){ setTab("decor"); });
+    ready.addEventListener("click", function(){
+      if(!state.shapes.length && !state.vectorPoints){ flashHint(true); return; }
+      if(!state.vectorPoints){ vectorize(); }
+      setTab("decor");
+    });
     toolbar.appendChild(ready);
   }
 
@@ -790,7 +1090,7 @@
 
     var compile = document.createElement("button");
     compile.className = "status-btn"; compile.type="button"; compile.textContent = "Compile 3D Render";
-    compile.disabled = state.shapes.length === 0;
+    compile.disabled = !state.shapes.length && !state.vectorPoints;
     compile.addEventListener("click", runCompile);
     toolbar.appendChild(compile);
 
@@ -838,8 +1138,9 @@
 
     if(tab === "create"){
       buildCreateToolbar();
-      flashHint(state.shapes.length===0);
+      flashHint(state.shapes.length===0 && !state.vectorPoints);
     } else if(tab === "decor"){
+      if(!state.vectorPoints){ vectorize(); }
       buildDecorToolbar();
       flashHint(false);
     } else if(tab === "gallery"){
@@ -901,21 +1202,16 @@
     }
   }
 
-  function renderVesselToCanvas(canvas, shapes, marbleOpts, quality){
+  function renderVesselToCanvas(canvas, vectorPoints, marbleOpts){
     var ctx = canvas.getContext("2d");
     var W = canvas.width, H = canvas.height;
     ctx.clearRect(0,0,W,H);
-    if(!shapes.length){ return Promise.resolve(); }
-
-    var refScaleX = 400, refScaleY = 500;
-    var scaleX = W, scaleY = H, offX = 0, offY = 0;
+    if(!vectorPoints || vectorPoints.length<3){ return Promise.resolve(); }
 
     return loadImage(marbleDataURL(Object.assign({}, marbleOpts, {w:512,h:512}))).then(function(img){
       ctx.save();
       ctx.beginPath();
-      shapes.slice().sort(function(a,b){return a.z-b.z;}).forEach(function(shape){
-        pathForShape(ctx, shape, scaleX, scaleY, offX, offY);
-      });
+      drawCatmullRomOnCanvas(ctx, vectorPoints, W/100, H/100, 0, 0);
       ctx.clip();
 
       var pattern = ctx.createPattern(img, "repeat");
@@ -978,8 +1274,9 @@
   }
 
   function finishCompile(){
+    if(!state.vectorPoints){ vectorize(); }
     var canvas = document.getElementById("resultCanvas");
-    return renderVesselToCanvas(canvas, state.shapes, currentMarbleOpts(), "high").then(function(){
+    return renderVesselToCanvas(canvas, state.vectorPoints, currentMarbleOpts()).then(function(){
       document.getElementById("resultCaption").textContent =
         "Vase successfully modeled at " + canvas.width + "×" + canvas.height + " resolution.";
       var link = document.getElementById("downloadBtn");
@@ -993,16 +1290,21 @@
 
   var PRESETS = [
     { name:"Nocturne", base:"#efe9db", vein:"#20243a", scale:2.2, lineAmount:55, seed:12,
-      shapes:[{id:1,type:"square",x:50,y:30,w:60,h:130,z:1},{id:2,type:"circle",x:50,y:66,w:200,h:200,z:2}] },
+      shapes:[{id:1,type:"square",x:50,y:30,w:60,h:130,z:1},{id:2,type:"circle",x:50,y:59,w:200,h:200,z:2}] },
     { name:"Cerulean", base:"#f4f1ea", vein:"#3b4a8f", scale:1.8, lineAmount:42, seed:7,
       shapes:[{id:1,type:"square",x:50,y:32,w:70,h:150,z:1},{id:2,type:"circle",x:50,y:64,w:190,h:190,z:2}] },
     { name:"Verdigris", base:"#eee7d6", vein:"#3d5a44", scale:2.6, lineAmount:30, seed:23,
-      shapes:[{id:1,type:"triangle",x:50,y:28,w:120,h:110,z:1},{id:2,type:"circle",x:50,y:64,w:210,h:210,z:2}] },
+      shapes:[{id:1,type:"triangle",x:50,y:28,w:120,h:110,z:1},{id:2,type:"circle",x:50,y:57,w:210,h:210,z:2}] },
     { name:"Rosewood", base:"#f2e6da", vein:"#7a3b3b", scale:1.4, lineAmount:68, seed:41,
-      shapes:[{id:1,type:"square",x:50,y:34,w:56,h:120,z:1},{id:2,type:"square",x:50,y:70,w:170,h:170,z:2}] },
+      shapes:[{id:1,type:"square",x:50,y:34,w:56,h:120,z:1},{id:2,type:"square",x:50,y:60,w:170,h:170,z:2}] },
     { name:"Slate", base:"#e9e6dd", vein:"#4a4d52", scale:2.0, lineAmount:20, seed:63,
-      shapes:[{id:1,type:"circle",x:50,y:30,w:90,h:90,z:1},{id:2,type:"circle",x:50,y:66,w:200,h:200,z:2}] }
+      shapes:[{id:1,type:"circle",x:50,y:30,w:90,h:90,z:1},{id:2,type:"circle",x:50,y:56,w:200,h:200,z:2}] }
   ];
+
+  function presetVector(preset){
+    if(!preset._vector){ preset._vector = computeVectorFromShapes(preset.shapes); }
+    return preset._vector;
+  }
 
   function renderGallery(){
     galleryGrid.innerHTML = '<p class="gallery-caption" style="grid-column:1/-1;">A few pieces from the kiln</p>';
@@ -1018,7 +1320,7 @@
       card.appendChild(meta);
       galleryGrid.appendChild(card);
 
-      renderVesselToCanvas(canvas, preset.shapes, {
+      renderVesselToCanvas(canvas, presetVector(preset), {
         base:preset.base, vein:preset.vein, scale:preset.scale, lineAmount:preset.lineAmount, seed:preset.seed
       });
 
@@ -1028,8 +1330,8 @@
         state.scale = preset.scale;
         state.lineAmount = preset.lineAmount;
         state.seed = preset.seed;
-        state.shapes = JSON.parse(JSON.stringify(preset.shapes));
-        state.nextId = Math.max.apply(null, state.shapes.map(function(s){return s.id;})) + 1;
+        state.vectorPoints = presetVector(preset).map(function(p){ return p.slice(); });
+        state.shapes = [];
         state.selectedId = null;
         setTab("decor");
       });
@@ -1039,7 +1341,8 @@
   /* ---------------- Boot ---------------- */
 
   loadImage(marbleDataURL(currentMarbleOpts({w:512,h:512}))).then(function(){
-    renderVesselToCanvas(document.getElementById("heroVaseCanvas"), state.shapes, currentMarbleOpts());
+    var heroVector = computeVectorFromShapes(state.shapes);
+    renderVesselToCanvas(document.getElementById("heroVaseCanvas"), heroVector, currentMarbleOpts());
   });
 
   setTab("create");
